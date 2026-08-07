@@ -53,18 +53,35 @@ interface SparqlResponse {
   results: { bindings: Binding[] };
 }
 
-async function fetchBatch(qids: string[]): Promise<SparqlResponse> {
+async function fetchBatch(qids: string[], attempt = 1): Promise<SparqlResponse> {
   const url = `${SPARQL_URL}?format=json&query=${encodeURIComponent(buildQuery(qids))}`;
-  const res = await fetch(url, {
-    headers: {
-      'User-Agent': 'SpireApp/0.1 (skyline identifier; contact via github)',
-      Accept: 'application/sparql-results+json',
-    },
-  });
-  if (!res.ok) {
-    throw new Error(`Wikidata SPARQL failed: ${res.status} ${await res.text()}`);
+  try {
+    const res = await fetch(url, {
+      headers: {
+        'User-Agent': 'SpireApp/0.1 (skyline identifier; contact via github)',
+        Accept: 'application/sparql-results+json',
+      },
+    });
+    if (!res.ok) {
+      const body = await res.text();
+      if (attempt < 4 && (res.status === 429 || res.status >= 500)) {
+        const waitMs = attempt * 4000;
+        console.warn(`  SPARQL ${res.status}, retrying in ${waitMs}ms…`);
+        await new Promise((r) => setTimeout(r, waitMs));
+        return fetchBatch(qids, attempt + 1);
+      }
+      throw new Error(`Wikidata SPARQL failed: ${res.status} ${body}`);
+    }
+    return (await res.json()) as SparqlResponse;
+  } catch (err) {
+    if (attempt < 4 && !(err instanceof Error && err.message.startsWith('Wikidata SPARQL failed'))) {
+      const waitMs = attempt * 4000;
+      console.warn(`  SPARQL network error, retrying in ${waitMs}ms…`, err);
+      await new Promise((r) => setTimeout(r, waitMs));
+      return fetchBatch(qids, attempt + 1);
+    }
+    throw err;
   }
-  return (await res.json()) as SparqlResponse;
 }
 
 function parseYear(inception: string | undefined): number | undefined {
@@ -79,20 +96,38 @@ async function main() {
   console.log(`Fetching Wikidata for ${qids.length} QIDs in batches of ${BATCH}`);
 
   let allBindings: Binding[] = [];
+  // Resume from a partial raw cache when a previous run was interrupted mid-batch.
+  const PROGRESS = join(__dirname, 'cache', 'wikidata-progress.json');
+  let startIndex = 0;
   if (existsSync(RAW_CACHE)) {
     console.log(`Using cached SPARQL response: ${RAW_CACHE}`);
     allBindings = JSON.parse(readFileSync(RAW_CACHE, 'utf8'));
   } else {
-    for (let i = 0; i < qids.length; i += BATCH) {
+    if (existsSync(PROGRESS)) {
+      const prog = JSON.parse(readFileSync(PROGRESS, 'utf8')) as { nextIndex: number; bindings: Binding[] };
+      allBindings = prog.bindings;
+      startIndex = prog.nextIndex;
+      console.log(`Resuming Wikidata fetch from QID index ${startIndex} (${allBindings.length} rows so far)`);
+    }
+    mkdirSync(dirname(RAW_CACHE), { recursive: true });
+    for (let i = startIndex; i < qids.length; i += BATCH) {
       const chunk = qids.slice(i, i + BATCH);
       const res = await fetchBatch(chunk);
       allBindings.push(...res.results.bindings);
-      console.log(`  batch ${i / BATCH + 1}/${Math.ceil(qids.length / BATCH)}: ${res.results.bindings.length} rows`);
+      console.log(`  batch ${Math.floor(i / BATCH) + 1}/${Math.ceil(qids.length / BATCH)}: ${res.results.bindings.length} rows`);
+      writeFileSync(PROGRESS, JSON.stringify({ nextIndex: i + BATCH, bindings: allBindings }));
       // Be polite.
-      if (i + BATCH < qids.length) await new Promise((r) => setTimeout(r, 1500));
+      if (i + BATCH < qids.length) await new Promise((r) => setTimeout(r, 2000));
     }
-    mkdirSync(dirname(RAW_CACHE), { recursive: true });
     writeFileSync(RAW_CACHE, JSON.stringify(allBindings));
+    if (existsSync(PROGRESS)) {
+      try {
+        const { unlinkSync } = await import('node:fs');
+        unlinkSync(PROGRESS);
+      } catch {
+        // ignore
+      }
+    }
   }
 
   const records: Record<string, WikidataRecord> = {};
@@ -125,7 +160,13 @@ async function main() {
   console.log(`Wrote ${Object.keys(records).length} enriched records → ${OUT}`);
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+const isDirectRun =
+  process.argv[1] &&
+  fileURLToPath(import.meta.url) === process.argv[1];
+
+if (isDirectRun) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}
