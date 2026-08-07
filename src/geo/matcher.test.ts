@@ -294,6 +294,36 @@ describe('label cap and collision drop', () => {
     expect(labels.length).toBeLessThanOrEqual(MAX_LABELS);
   });
 
+  it('attaches a projected outline when the building has a footprint', () => {
+    const footprint: [number, number][] = [
+      [41.874, -87.6302],
+      [41.874, -87.6298],
+      [41.8744, -87.6298],
+      [41.8744, -87.6302],
+    ];
+    const building = makeBuilding({
+      id: 'outlined',
+      lat: 41.8742,
+      lon: -87.63,
+      heightM: 220,
+      prominence: 8,
+      footprint,
+    });
+    const labels = matchBuildings({
+      observer,
+      headingDeg: 0,
+      pitchDeg: 0,
+      calibrationOffsetDeg: 0,
+      buildings: [building],
+      viewportWidth: 400,
+      viewportHeight: 800,
+    });
+    expect(labels).toHaveLength(1);
+    expect(labels[0].outline).toBeDefined();
+    expect(labels[0].outline!.bottom).toHaveLength(4);
+    expect(labels[0].outline!.top).toHaveLength(4);
+  });
+
   it('drops the lower-scored label when two collide', () => {
     // Two buildings at almost identical bearings + distances → same screen x,y.
     // High prominence must survive.

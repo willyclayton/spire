@@ -1,9 +1,11 @@
 import type { Building, MatchLabel } from '../types';
 import { distanceM, initialBearingDeg, wrap180, type LatLon } from './bearing';
 import { elevationAngleDeg } from './elevation';
+import { projectFootprintOutline, projectPoint } from './project';
 
 export const DEFAULT_FOV_DEG = 60;
-export const MAX_LABELS = 7;
+/** More labels so denser downtown views feel stocked. */
+export const MAX_LABELS = 14;
 export const NEAR_LIMIT_M = 50;
 export const FAR_LIMIT_M = 8000;
 
@@ -99,27 +101,42 @@ export function matchBuildings(inputs: MatcherInputs): MatchLabel[] {
 
   const visible = cullOccluded(cands).sort((a, b) => b.score - a.score);
 
+  const projectInputs = {
+    observer,
+    headingDeg: effectiveHeading,
+    pitchDeg,
+    fovDeg,
+    viewportWidth,
+    viewportHeight,
+  };
+
   // Screen layout: x from Δ/FOV mapped to viewport width; y from (elevation - pitch)
   // mapped to viewport height (roughly using a vertical FOV proportional to horizontal).
-  const verticalFovDeg = fovDeg * (viewportHeight / Math.max(viewportWidth, 1));
   const labels: MatchLabel[] = visible.map((c) => {
-    const xNorm = 0.5 + c.deltaFromHeading / fovDeg;
-    const yNorm = 0.5 - (c.elevationAngleDeg - pitchDeg) / verticalFovDeg;
+    // Anchor the label near the roof centroid so the leader meets the outline top.
+    const roof = projectPoint({ lat: c.building.lat, lon: c.building.lon }, c.building.heightM, projectInputs);
+    const outline =
+      c.building.footprint && c.building.footprint.length >= 3
+        ? projectFootprintOutline(c.building.footprint, c.building.heightM, projectInputs)
+        : undefined;
+
     return {
       building: c.building,
       bearing: c.bearingDeg,
       distanceM: c.distanceM,
       elevationAngle: c.elevationAngleDeg,
       deltaFromHeading: c.deltaFromHeading,
-      x: xNorm * viewportWidth,
-      y: Math.max(24, Math.min(viewportHeight - 24, yNorm * viewportHeight)),
+      x: roof.x,
+      y: Math.max(24, Math.min(viewportHeight - 24, roof.y)),
       score: c.score,
+      outline,
     };
   });
 
-  // Greedy collision drop — labels within 100 px horizontally + 32 px vertically overlap.
-  const COLLISION_X = 100;
-  const COLLISION_Y = 32;
+  // Greedy collision drop — labels within 88 px horizontally + 28 px vertically overlap.
+  // Slightly tighter than before so the higher MAX_LABELS can actually land.
+  const COLLISION_X = 88;
+  const COLLISION_Y = 28;
   const laidOut: MatchLabel[] = [];
   for (const label of labels) {
     if (laidOut.length >= MAX_LABELS) break;

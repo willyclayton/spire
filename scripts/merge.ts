@@ -14,7 +14,7 @@ const WIKIDATA_CACHE = join(__dirname, 'cache', 'wikidata.json');
 const OVERLAY = join(__dirname, 'curated', 'chicago-overlay.json');
 const OUT = join(__dirname, '..', 'public', 'data', 'chicago.json');
 
-const HARD_CAP = 400;
+const HARD_CAP = 800;
 // Chicago's tallest is Willis (442m). Anything meaningfully taller than that is bad OSM data.
 const MAX_PLAUSIBLE_HEIGHT_M = 500;
 
@@ -80,6 +80,7 @@ function main() {
       wikipediaUrl: wd?.wikipediaUrl,
       imageUrl: wd?.imageUrl,
       prominence: computeProminence(heightM),
+      footprint: b.footprint && b.footprint.length >= 3 ? b.footprint : undefined,
     };
 
     usedIds.add(id);
@@ -106,6 +107,7 @@ function main() {
       wikipediaUrl: o.wikipediaUrl,
       imageUrl: o.imageUrl,
       prominence: o.prominence ?? computeProminence(o.heightM),
+      footprint: o.footprint && o.footprint.length >= 3 ? o.footprint : undefined,
     });
     usedIds.add(o.id);
   }
@@ -144,12 +146,15 @@ function main() {
   kept.sort((a, b) => b.prominence - a.prominence || b.heightM - a.heightM);
   const final = kept.slice(0, HARD_CAP);
 
-  writeFileSync(OUT, JSON.stringify(final, null, 2));
+  // Compact JSON — footprints dominate payload; pretty-print costs ~2× for no runtime benefit.
+  const payload = JSON.stringify(final);
+  writeFileSync(OUT, payload);
   console.log(`Wrote ${final.length} buildings → ${OUT}`);
   console.log(`  With Wikipedia link: ${final.filter((b) => b.wikipediaUrl).length}`);
   console.log(`  With architect: ${final.filter((b) => b.architect).length}`);
   console.log(`  With curated fact: ${final.filter((b) => b.fact).length}`);
-  const payloadKB = Buffer.byteLength(JSON.stringify(final), 'utf8') / 1024;
+  console.log(`  With footprint: ${final.filter((b) => b.footprint && b.footprint.length >= 3).length}`);
+  const payloadKB = Buffer.byteLength(payload, 'utf8') / 1024;
   console.log(`  Payload: ${payloadKB.toFixed(1)} KB`);
 }
 

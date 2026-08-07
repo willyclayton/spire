@@ -3,6 +3,7 @@ import type { RefObject } from 'react';
 import { matchBuildings, DEFAULT_FOV_DEG } from '../geo/matcher';
 import { useStore } from '../store';
 import { BuildingLabel } from './BuildingLabel';
+import { BuildingOutlineLayer } from './BuildingOutline';
 import type { MatchLabel } from '../types';
 
 interface Props {
@@ -20,6 +21,7 @@ export function CameraView({ observer, headingDeg, pitchDeg, headingAvailable, v
   const calibrationOffsetDeg = useStore((s) => s.calibrationOffsetDeg);
   const bumpCalibration = useStore((s) => s.bumpCalibration);
   const selectBuilding = useStore((s) => s.selectBuilding);
+  const selectedBuildingId = useStore((s) => s.selectedBuildingId);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -124,6 +126,13 @@ export function CameraView({ observer, headingDeg, pitchDeg, headingAvailable, v
       <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
         <div className="h-4 w-px bg-amber/40" />
       </div>
+
+      {/* Outlines sit under labels so nameplates stay the interactive target. */}
+      <BuildingOutlineLayer
+        labels={labels}
+        selectedId={selectedBuildingId}
+        reducedMotion={reducedMotion}
+      />
 
       {labels.map((label) => (
         <div key={label.building.id} data-label>
