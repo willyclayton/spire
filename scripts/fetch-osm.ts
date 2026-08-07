@@ -223,7 +223,13 @@ async function main() {
   console.log(`  With footprint: ${buildings.filter((b) => b.footprint && b.footprint.length >= 3).length}`);
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+const isDirectRun =
+  process.argv[1] &&
+  fileURLToPath(import.meta.url) === process.argv[1];
+
+if (isDirectRun) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}
